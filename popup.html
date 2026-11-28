@@ -23,7 +23,15 @@
       <input type="checkbox" id="enabled" checked>
       <span class="switch" aria-hidden="true"></span>
     </label>
-    <p class="detail">Works on posts, job descriptions and profile text. Does not load additional results or comments.</p>
+    <label class="setting post-setting">
+      <span class="setting-copy">
+        <strong>Expand posts</strong>
+        <span id="post-status">Off by default to prevent feed jumps</span>
+      </span>
+      <input type="checkbox" id="expandPosts">
+      <span class="switch" aria-hidden="true"></span>
+    </label>
+    <p class="detail">Job descriptions stay automatic. Turn on post expansion separately if you want it. Off-screen posts are never expanded.</p>
     <footer>Runs only on LinkedIn · No tracking</footer>
   </main>
   <script src="popup.js"></script>
