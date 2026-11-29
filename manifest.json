@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "LinkedIn Auto See More",
-  "description": "Automatically expands truncated LinkedIn post, job and profile text as you browse.",
-  "version": "1.2.0",
+  "description": "Auto-expand LinkedIn job descriptions and company overview text, with optional post expansion.",
+  "version": "1.2.1",
   "permissions": [
     "storage"
   ],

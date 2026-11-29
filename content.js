@@ -1,21 +1,18 @@
 (() => {
   'use strict';
 
-  // The right-hand job description is the primary, previously working use case.
   const JOB_ABOUT_SELECTOR = '[id^="JobDetails_AboutTheJob_"]';
   const JOB_EXPAND_SELECTOR = 'button[data-testid="expandable-text-button"]';
   const CONTROL_SELECTOR = 'button, [role="button"]';
+  const HEADING_SELECTOR = 'h1, h2, h3, h4, [role="heading"]';
   const EXCLUDED_AREAS = 'nav, [role="navigation"], [role="menu"], [role="menubar"], #global-nav';
   const POST_CONTAINER_SELECTOR = [
-    '.feed-shared-update-v2',
-    '.occludable-update',
-    '[data-urn^="urn:li:activity:"]',
-    '[data-urn^="urn:li:share:"]',
-    '[data-id^="urn:li:activity:"]',
-    '[data-view-name="feed-full-update"]',
-    '[data-testid="feed-update-card"]',
-    '.update-components-text',
-    '.feed-shared-inline-show-more-text',
+    '.feed-shared-update-v2', '.occludable-update',
+    '[data-urn^="urn:li:activity:"]', '[data-urn^="urn:li:share:"]',
+    '[data-id^="urn:li:activity:"]', '[data-id^="urn:li:share:"]',
+    '[data-view-name="feed-full-update"]', '[data-testid="feed-update-card"]',
+    '.update-components-text', '.feed-shared-inline-show-more-text',
+    'article[data-urn]',
   ].join(', ');
 
   const TEXT_EXPAND_LABEL = /^(?:(?:\.{2,}|…|⋯)\s*)?(?:see|show|read)\s+more(?:\s+(?:text|description|content|post))?$|^(?:\.{2,}|…|⋯)\s*more$/i;
@@ -26,44 +23,44 @@
   let enabled = false;
   let expandPosts = false;
   let scanTimer = null;
-  // Do not re-click the same expander on every mutation or scroll event.
-  const clickedSignatures = new WeakMap();
+  const clicked = new WeakMap();
+  const unclamped = new WeakSet();
 
-  function clean(value) {
-    return (value || '')
+  function clean(text) {
+    return (text || '')
       .replace(/[\u200B-\u200D\uFEFF]/g, '')
       .replace(/\u00a0/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
   }
 
-  function hasExpandLabel(button) {
-    const labels = [
-      button.innerText,
-      button.textContent,
-      button.getAttribute('aria-label'),
-      button.getAttribute('title'),
-    ];
-    return labels.some(value => {
-      const label = clean(value);
-      return label && !EXCLUDED_LABEL.test(label) &&
-        (TEXT_EXPAND_LABEL.test(label) || DESCRIPTION_LABEL.test(label));
-    });
+  function labelledExpander(element) {
+    return [element.innerText, element.textContent,
+      element.getAttribute('aria-label'), element.getAttribute('title')]
+      .some(value => {
+        const label = clean(value);
+        return label && !EXCLUDED_LABEL.test(label) &&
+          (TEXT_EXPAND_LABEL.test(label) || DESCRIPTION_LABEL.test(label));
+      });
   }
 
-  function isVisible(button) {
-    if (!button.isConnected || button.disabled || button.getAttribute('aria-disabled') === 'true') return false;
-    if (button.closest(EXCLUDED_AREAS)) return false;
-    if (button.getAttribute('aria-expanded') === 'true') return false;
-    if (button.getClientRects().length === 0) return false;
-    const style = getComputedStyle(button);
+  function isVisible(element) {
+    if (!element.isConnected || element.disabled || element.getAttribute('aria-disabled') === 'true') return false;
+    if (element.closest(EXCLUDED_AREAS)) return false;
+    if (element.getAttribute('aria-expanded') === 'true') return false;
+    if (!element.getClientRects().length) return false;
+    const style = getComputedStyle(element);
     return style.display !== 'none' && style.visibility !== 'hidden';
   }
 
-  function inViewport(button) {
-    const rect = button.getBoundingClientRect();
+  function inViewport(element) {
+    const rect = element.getBoundingClientRect();
     return rect.bottom > 0 && rect.top < window.innerHeight &&
       rect.right > 0 && rect.left < window.innerWidth;
+  }
+
+  function isCompanyPage() {
+    return /^\/company\/[^/]+(?:\/(?:home|about))?\/?$/i.test(location.pathname);
   }
 
   function isPostPage() {
@@ -73,40 +70,103 @@
       /^\/company\/[^/]+\/(?:posts|updates)(?:\/|$)/.test(path);
   }
 
-  function expanderType(button) {
+  function isProfilePage() {
+    return /^\/in\/[^/]+\/?$/.test(location.pathname);
+  }
+
+  // A 'See more' link is not necessarily a text expander. Some LinkedIn
+  // controls open a post or navigate to another tab. Never auto-click those.
+  function isInlineButton(button, scope) {
+    if (!button.matches('button') || button.closest('a[href], [role="link"]')) return false;
+    if (button.hasAttribute('href') || button.hasAttribute('formaction')) return false;
+    if (button.matches('[data-testid="expandable-text-button"]')) return true;
+    const controls = button.getAttribute('aria-controls');
+    if (controls) {
+      const target = document.getElementById(controls);
+      if (target && (!scope || scope.contains(target))) return true;
+    }
+    if (button.getAttribute('aria-expanded') === 'false') return true;
+    // LinkedIn's inline feed text controls sometimes lack aria-expanded.
+    return Boolean(button.closest('.feed-shared-inline-show-more-text, .update-components-text, .feed-shared-text'));
+  }
+
+  function hasOverviewHeading(section) {
+    return [...section.querySelectorAll(HEADING_SELECTOR)]
+      .some(h => clean(h.textContent).toLowerCase() === 'overview');
+  }
+
+  // Keep the section narrow. Never mistake 'Page posts' / recommendations
+  // for the Overview card, even when they are on the same Home page.
+  function overviewCard() {
+    if (!isCompanyPage()) return null;
+    for (const heading of document.querySelectorAll(HEADING_SELECTOR)) {
+      if (clean(heading.textContent).toLowerCase() !== 'overview') continue;
+      if (heading.closest(POST_CONTAINER_SELECTOR)) continue;
+      let node = heading.parentElement;
+      for (let depth = 0; node && depth < 6; depth++, node = node.parentElement) {
+        const content = clean(node.textContent);
+        if (content.length < 100) continue;
+        if (!hasOverviewHeading(node)) continue;
+        const headings = [...node.querySelectorAll(HEADING_SELECTOR)];
+        if (headings.some(h => /^(?:page posts|people also follow|jobs|recent posts)$/i.test(clean(h.textContent)))) break;
+        return node;
+      }
+    }
+    return null;
+  }
+
+  function profileAboutCard() {
+    if (!isProfilePage()) return null;
+    for (const heading of document.querySelectorAll(HEADING_SELECTOR)) {
+      if (clean(heading.textContent).toLowerCase() !== 'about') continue;
+      let node = heading.parentElement;
+      for (let depth = 0; node && depth < 5; depth++, node = node.parentElement) {
+        if (clean(node.textContent).length > 100 && node.querySelector(CONTROL_SELECTOR)) return node;
+      }
+    }
+    return null;
+  }
+
+  // Company overview content is sometimes CSS line-clamped. Reveal it
+  // directly instead of clicking the bottom 'Show all' navigation link.
+  function expandClampedOverview(card) {
+    if (!card) return;
+    for (const element of card.querySelectorAll('p, span, div')) {
+      if (unclamped.has(element) || clean(element.textContent).length < 80) continue;
+      if (element.closest(POST_CONTAINER_SELECTOR)) continue;
+      const style = getComputedStyle(element);
+      const lines = style.webkitLineClamp || style.getPropertyValue('-webkit-line-clamp');
+      const isClamped = Boolean(lines && lines !== 'none' && lines !== 'unset' && lines !== '0');
+      const isClipped = (style.overflowY === 'hidden' || style.overflow === 'hidden') &&
+        element.scrollHeight > element.clientHeight + 3;
+      if (!isClamped && !isClipped) continue;
+      unclamped.add(element);
+      element.style.setProperty('-webkit-line-clamp', 'unset', 'important');
+      element.style.setProperty('max-height', 'none', 'important');
+      element.style.setProperty('height', 'auto', 'important');
+      element.style.setProperty('overflow', 'visible', 'important');
+    }
+  }
+
+  function typeOfExpander(button, companyCard, profileCard) {
     if (!isVisible(button)) return null;
+    if (button.matches(JOB_EXPAND_SELECTOR) && button.closest(JOB_ABOUT_SELECTOR) &&
+        (labelledExpander(button) || button.getAttribute('aria-expanded') === 'false')) return 'job';
 
-    const jobAbout = button.closest(JOB_ABOUT_SELECTOR);
-    const isJobDescription = jobAbout && button.matches(JOB_EXPAND_SELECTOR);
-    if (isJobDescription && (hasExpandLabel(button) || button.getAttribute('aria-expanded') === 'false')) {
-      return 'job';
+    // Do not click buttons on the generic page: v1.2 accidentally clicked
+    // a company's first post while 'Expand posts' was OFF.
+    if (!labelledExpander(button)) return null;
+    if (companyCard?.contains(button) || profileCard?.contains(button)) {
+      return isInlineButton(button, companyCard?.contains(button) ? companyCard : profileCard) ? 'about' : null;
     }
-
-    if (!hasExpandLabel(button)) return null;
-
     if (button.closest(POST_CONTAINER_SELECTOR) || isPostPage()) {
-      return 'post';
+      return expandPosts && isInlineButton(button) ? 'post' : null;
     }
-    return 'other'; // E.g. a profile's About text.
+    return null;
   }
 
-  function signature(button, type) {
-    if (type === 'job') {
-      const about = button.closest(JOB_ABOUT_SELECTOR);
-      // The excerpt distinguishes jobs even if LinkedIn reuses the same button.
-      // Its first characters remain stable when the description expands.
-      return `job:${about?.id}:${clean(about?.textContent).slice(0, 100)}`;
-    }
-    if (type === 'post') {
-      const post = button.closest(POST_CONTAINER_SELECTOR);
-      const postId = post?.getAttribute('data-urn') || post?.getAttribute('data-id') || '';
-      return `post:${postId}:${clean(post?.textContent || button.parentElement?.textContent).slice(0, 100)}`;
-    }
-    return `other:${clean(button.textContent)}`;
-  }
-
-  // Record both the page scroll and any scrollable parent (e.g. embedded feeds).
-  function captureScroll(button) {
+  // Preserve scroll while expanding a post; leave user's own scrolling alone.
+  function clickPostWithoutJump(button) {
     const positions = [];
     const root = document.scrollingElement || document.documentElement;
     positions.push({ element: root, top: root.scrollTop, left: root.scrollLeft, page: true });
@@ -116,44 +176,27 @@
       if (!/(?:auto|scroll|overlay)/.test(`${style.overflowY} ${style.overflowX}`)) continue;
       positions.push({ element: parent, top: parent.scrollTop, left: parent.scrollLeft, page: false });
     }
-    return positions;
-  }
 
-  function restoreScroll(positions) {
-    for (const { element, top, left, page } of positions) {
-      if (!element.isConnected) continue;
-      if (element.scrollTop === top && element.scrollLeft === left) continue;
-      if (page) {
-        window.scrollTo({ top, left, behavior: 'instant' });
-      } else {
-        element.scrollTop = top;
-        element.scrollLeft = left;
-      }
-    }
-  }
-
-  function clickWithoutJump(button) {
-    const positions = captureScroll(button);
-    let userIntervened = false;
-    const cancel = () => { userIntervened = true; };
+    let interrupted = false;
+    const cancel = () => { interrupted = true; };
     const events = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
-    for (const event of events) window.addEventListener(event, cancel, { capture: true, passive: true });
-    const cleanup = () => {
-      for (const event of events) window.removeEventListener(event, cancel, true);
+    for (const type of events) window.addEventListener(type, cancel, { capture: true, passive: true });
+    const restore = () => {
+      if (interrupted) return;
+      for (const { element, top, left, page } of positions) {
+        if (!element.isConnected || (element.scrollTop === top && element.scrollLeft === left)) continue;
+        if (page) window.scrollTo({ top, left, behavior: 'instant' });
+        else { element.scrollTop = top; element.scrollLeft = left; }
+      }
     };
-
-    try {
-      button.click();
-    } finally {
-      if (!userIntervened) restoreScroll(positions);
-      // LinkedIn sometimes adjusts scroll after its click handler, during layout.
-      // Restore for two frames only, unless the user starts scrolling themselves.
+    const cleanup = () => {
+      for (const type of events) window.removeEventListener(type, cancel, true);
+    };
+    try { button.click(); } finally {
+      restore();
       requestAnimationFrame(() => {
-        if (!userIntervened) restoreScroll(positions);
-        requestAnimationFrame(() => {
-          if (!userIntervened) restoreScroll(positions);
-          cleanup();
-        });
+        restore();
+        requestAnimationFrame(() => { restore(); cleanup(); });
       });
     }
   }
@@ -162,18 +205,19 @@
     scanTimer = null;
     if (!enabled) return;
 
+    const companyCard = overviewCard();
+    const profileCard = profileAboutCard();
+    expandClampedOverview(companyCard);
+
     for (const button of document.querySelectorAll(CONTROL_SELECTOR)) {
-      const type = expanderType(button);
-      if (!type || (type === 'post' && !expandPosts)) continue;
-
-      // Expand posts (and other non-job content) only when the "more" link is
-      // on-screen. Expanding off-screen posts is what moved the feed unexpectedly.
-      if (type !== 'job' && !inViewport(button)) continue;
-
-      const key = signature(button, type);
-      if (clickedSignatures.get(button) === key) continue;
-      clickedSignatures.set(button, key);
-      if (type === 'post') clickWithoutJump(button);
+      const type = typeOfExpander(button, companyCard, profileCard);
+      if (!type || (type !== 'job' && !inViewport(button))) continue;
+      const key = type === 'job'
+        ? `job:${button.closest(JOB_ABOUT_SELECTOR)?.id}:${clean(button.closest(JOB_ABOUT_SELECTOR)?.textContent).slice(0, 100)}`
+        : `${type}:${clean(button.getAttribute('aria-label') || button.textContent)}`;
+      if (clicked.get(button) === key) continue;
+      clicked.set(button, key);
+      if (type === 'post') clickPostWithoutJump(button);
       else button.click();
     }
   }
@@ -192,12 +236,9 @@
     attributeFilter: ['class', 'style', 'hidden', 'aria-label', 'aria-expanded', 'data-testid'],
   });
 
-  // LinkedIn changes jobs and posts without a full page navigation.
   window.addEventListener('pageshow', scheduleScan);
   window.addEventListener('scroll', scheduleScan, { passive: true, capture: true });
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) scheduleScan();
-  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleScan(); });
 
   chrome.storage.local.get({ enabled: true, expandPosts: false }, settings => {
     enabled = settings.enabled !== false;
@@ -209,10 +250,7 @@
     if (area !== 'local') return;
     if (changes.enabled) enabled = changes.enabled.newValue !== false;
     if (changes.expandPosts) expandPosts = changes.expandPosts.newValue === true;
-    if (!enabled && scanTimer !== null) {
-      clearTimeout(scanTimer);
-      scanTimer = null;
-    }
+    if (!enabled && scanTimer !== null) { clearTimeout(scanTimer); scanTimer = null; }
     if (enabled) scheduleScan();
   });
 })();
