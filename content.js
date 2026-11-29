@@ -166,7 +166,7 @@
   }
 
   // Preserve scroll while expanding a post; leave user's own scrolling alone.
-  function clickPostWithoutJump(button) {
+  function clickWithoutJump(button) {
     const positions = [];
     const root = document.scrollingElement || document.documentElement;
     positions.push({ element: root, top: root.scrollTop, left: root.scrollLeft, page: true });
@@ -211,13 +211,13 @@
 
     for (const button of document.querySelectorAll(CONTROL_SELECTOR)) {
       const type = typeOfExpander(button, companyCard, profileCard);
-      if (!type || (type !== 'job' && !inViewport(button))) continue;
+      if (!type || (type === 'post' && !inViewport(button))) continue;
       const key = type === 'job'
         ? `job:${button.closest(JOB_ABOUT_SELECTOR)?.id}:${clean(button.closest(JOB_ABOUT_SELECTOR)?.textContent).slice(0, 100)}`
         : `${type}:${clean(button.getAttribute('aria-label') || button.textContent)}`;
       if (clicked.get(button) === key) continue;
       clicked.set(button, key);
-      if (type === 'post') clickPostWithoutJump(button);
+      if (type === 'post' || type === 'about') clickWithoutJump(button);
       else button.click();
     }
   }
