@@ -2,14 +2,17 @@
 
 A lightweight Chrome/Edge extension for expanding truncated LinkedIn job descriptions and (optionally) posts and other profile text.
 
-## What's new in 1.2.2
+## What's new in 1.2.3
+
+- Job descriptions now auto-expand **without changing the page scroll or the right-hand job-details panel scroll**. The extension restores both during LinkedIn's short layout update, while immediately yielding to user scrolling.
+
 
 - **Expand posts** stays optional and **off by default**. Company post previews no longer trigger navigation to the first post.
 - Job-description expansion remains on by default and works when selecting another job in LinkedIn Jobs.
 - Company **Home → Overview → Show all** now activates automatically, including when LinkedIn takes you to the full **About** tab. Unlike a post-preview link, this is intentionally permitted.
 - Company About text is expanded in place when LinkedIn supplies an inline expander or CSS-clamped full text. Sidebar **Show all** and post links are excluded.
 - When post expansion is enabled, only posts whose **See more** link is visible on screen are expanded. The extension no longer expands every off-screen post in the feed.
-- The extension preserves the page and scrollable-container positions while expanding a post to avoid unwanted scrolling caused by LinkedIn layout changes.
+- The extension preserves the page and scrollable-container positions while expanding text, including jobs and posts to avoid unwanted scrolling caused by LinkedIn layout changes.
 - Avoids repeated clicking on the same expander during mutation/scroll events.
 
 ## Install or update (Chrome / Edge)

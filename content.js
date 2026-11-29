@@ -211,8 +211,11 @@
     return null;
   }
 
-  // Preserve scroll while expanding a post; leave user's own scrolling alone.
-  function clickWithoutJump(button) {
+  // Preserve the current document and nested panel positions while expanding
+  // text. LinkedIn can scroll its right-hand Jobs details pane after a job
+  // description expands, so job clicks need a longer restoration window.
+  // User-initiated scrolling always cancels restoration immediately.
+  function clickWithoutJump(button, isJob = false) {
     const positions = [];
     const root = document.scrollingElement || document.documentElement;
     positions.push({ element: root, top: root.scrollTop, left: root.scrollLeft, page: true });
@@ -223,27 +226,40 @@
       positions.push({ element: parent, top: parent.scrollTop, left: parent.scrollLeft, page: false });
     }
 
-    let interrupted = false;
-    const cancel = () => { interrupted = true; };
+    let active = true;
     const events = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
-    for (const type of events) window.addEventListener(type, cancel, { capture: true, passive: true });
+    const cleanup = () => {
+      if (!active) return;
+      active = false;
+      for (const type of events) window.removeEventListener(type, cleanup, true);
+    };
+    for (const type of events) window.addEventListener(type, cleanup, { capture: true, passive: true });
+
     const restore = () => {
-      if (interrupted) return;
+      if (!active) return;
       for (const { element, top, left, page } of positions) {
         if (!element.isConnected || (element.scrollTop === top && element.scrollLeft === left)) continue;
         if (page) window.scrollTo({ top, left, behavior: 'instant' });
         else { element.scrollTop = top; element.scrollLeft = left; }
       }
     };
-    const cleanup = () => {
-      for (const type of events) window.removeEventListener(type, cancel, true);
-    };
-    try { button.click(); } finally {
-      restore();
+
+    // Two frames suffice for ordinary inline text. Jobs may rerender their
+    // scrollable details pane across several frames and trigger a late scroll.
+    // Restore through that short transition, never past real user input.
+    const framesToRestore = isJob ? 18 : 2;
+    const nextFrame = (remaining) => {
+      if (!active) return;
+      if (remaining === 0) { cleanup(); return; }
       requestAnimationFrame(() => {
         restore();
-        requestAnimationFrame(() => { restore(); cleanup(); });
+        nextFrame(remaining - 1);
       });
+    };
+
+    try { button.click(); } finally {
+      restore();
+      nextFrame(framesToRestore);
     }
   }
 
@@ -274,8 +290,8 @@
         : `${type}:${clean(button.getAttribute('aria-label') || button.textContent)}`;
       if (clicked.get(button) === key) continue;
       clicked.set(button, key);
-      if (type === 'post' || type === 'about') clickWithoutJump(button);
-      else button.click();
+      // Never let auto-expanding 'About the job' move the page or job pane.
+      clickWithoutJump(button, type === 'job');
     }
   }
 
