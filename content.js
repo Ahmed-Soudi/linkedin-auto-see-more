@@ -63,6 +63,10 @@
     return /^\/company\/[^/]+(?:\/(?:home|about))?\/?$/i.test(location.pathname);
   }
 
+  function isCompanyHome() {
+    return /^\/company\/[^/]+(?:\/home)?\/?$/i.test(location.pathname);
+  }
+
   function isPostPage() {
     const path = location.pathname;
     return /^\/(?:feed|posts)(?:\/|$)/.test(path) ||
@@ -115,6 +119,48 @@
     return null;
   }
 
+  // The company's Home > Overview card has its own "Show all" action.
+  // Unlike post previews, this link may navigate to the company's About tab.
+  // Only use the action inside the Overview card, never a sidebar or a post.
+  function companyOverviewShowAll() {
+    if (!isCompanyHome()) return null;
+
+    for (const heading of document.querySelectorAll(HEADING_SELECTOR)) {
+      if (clean(heading.textContent).toLowerCase() !== 'overview') continue;
+      if (heading.closest(POST_CONTAINER_SELECTOR + ', aside, [role="complementary"]')) continue;
+
+      let node = heading.parentElement;
+      for (let depth = 0; node && depth < 8; depth++, node = node.parentElement) {
+        if (node.matches('main, body, html') ||
+            node.closest(POST_CONTAINER_SELECTOR + ', aside, [role="complementary"]')) break;
+
+        // Stop before reaching a parent containing other cards, such as
+        // "Page posts" or the sidebar's "People also follow" recommendations.
+        const headings = [...node.querySelectorAll(HEADING_SELECTOR)];
+        if (headings.some(h => h !== heading &&
+            /^(?:page posts|people also follow|jobs|recent posts|people also viewed|suggested pages)$/i.test(clean(h.textContent)))) break;
+
+        for (const control of node.querySelectorAll('button, a[href], [role="button"]')) {
+          if (!isVisible(control) || control.closest(POST_CONTAINER_SELECTOR)) continue;
+          const label = clean(control.innerText || control.textContent || control.getAttribute('aria-label'))
+            .replace(/[\s→➔➜➝➡›»]+$/gu, '').trim().toLowerCase();
+          if (label !== 'show all') continue;
+          // Do not follow a "Show all" link that points to an unrelated page,
+          // such as an activity/post feed. A real company About link is safe.
+          const link = control.matches('a[href]') ? control : control.closest('a[href]');
+          if (link) {
+            const href = link.getAttribute('href') || '';
+            const aboutPath = location.pathname.replace(/\/(?:home)\/?$/i, '').replace(/\/$/, '') + '/about';
+            const target = new URL(href, location.href);
+            if (target.origin !== location.origin || target.pathname.replace(/\/$/, '') !== aboutPath) continue;
+          }
+          return control;
+        }
+      }
+    }
+    return null;
+  }
+
   function profileAboutCard() {
     if (!isProfilePage()) return null;
     for (const heading of document.querySelectorAll(HEADING_SELECTOR)) {
@@ -127,8 +173,8 @@
     return null;
   }
 
-  // Company overview content is sometimes CSS line-clamped. Reveal it
-  // directly instead of clicking the bottom 'Show all' navigation link.
+  // Company Overview text is sometimes CSS line-clamped. Reveal text
+  // inline when possible, in addition to the dedicated "Show all" action.
   function expandClampedOverview(card) {
     if (!card) return;
     for (const element of card.querySelectorAll('p, span, div')) {
@@ -208,6 +254,17 @@
     const companyCard = overviewCard();
     const profileCard = profileAboutCard();
     expandClampedOverview(companyCard);
+
+    // Clicking the *specific* Home Overview "Show all" is intentionally
+    // allowed, even when LinkedIn uses it to open the full About tab.
+    // It is independent of the optional "Expand posts" setting.
+    const overviewShowAll = companyOverviewShowAll();
+    if (overviewShowAll && !clicked.has(overviewShowAll)) {
+      clicked.set(overviewShowAll, 'company-home-overview-show-all');
+      overviewShowAll.click();
+      // A click may navigate in LinkedIn's SPA; stop scanning the old DOM.
+      return;
+    }
 
     for (const button of document.querySelectorAll(CONTROL_SELECTOR)) {
       const type = typeOfExpander(button, companyCard, profileCard);
